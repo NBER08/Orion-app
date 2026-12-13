@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Star Tracker</title>
+<style>
+:root{color-scheme:dark;--sky:#000;--red:#ff4a3d;--dim:#a83228;--deep:#2a0705}
+body{margin:0;padding:24px;background:var(--sky);color:var(--red);font:18px system-ui,sans-serif}
+main{max-width:420px;margin:auto}
+h1{font-size:40px;margin:16px 0 4px;font-weight:300}
+p{margin:0 0 24px;color:var(--dim)}
+button{width:100%;min-height:64px;margin-bottom:12px;border:2px solid var(--dim);
+ border-radius:14px;background:var(--sky);color:var(--red);font:inherit}
+button.on{background:var(--deep);border-color:var(--red)}
+#track{min-height:150px;border-radius:75px;font-size:28px}
+.pair{display:flex;gap:12px}
+label{display:block;margin:12px 0;color:var(--dim)}
+input{box-sizing:border-box;width:100%;padding:14px;margin-top:6px;background:var(--sky);
+ color:var(--red);border:2px solid var(--dim);border-radius:14px;font:inherit}
+table{width:100%;border-collapse:collapse;margin-top:16px;font-size:15px}
+th{text-align:left;font-size:20px;padding:20px 0 6px}
+td{padding:5px 0;border-bottom:1px solid var(--deep)}
+td+td{text-align:right}
+#stop{background:var(--dim);color:#000;font-weight:700;margin-top:12px}
+</style></head><body><main>
+<h1 id="state" aria-live="polite">Not connected</h1>
+<p id="note">&nbsp;</p>
+<button onclick="connect()">Connect</button>
+<button id="track" onclick="send('track')">Start tracking</button>
+<div class="pair">
+ <button id="fb" onclick="send('fb')">Fast back</button>
+ <button id="ff" onclick="send('ff')">Fast forward</button>
+</div>
+<button id="stop" onclick="send('stop')">Stop</button>
+<label>Degrees to move the platform
+ <input id="deg" type="number" inputmode="decimal" min="0.01" max="360" step="any" value="15">
+</label>
+<div class="pair">
+ <button onclick="move(-1)">Move back</button>
+ <button onclick="move(1)">Move forward</button>
+</div>
+<table id="data"></table>
+</main>
+<script>
+const names={stop:'Stopped',track:'Tracking',ff:'Fast forward',fb:'Fast back',move:'Moving'};
+const el=id=>document.getElementById(id);
+function say(state,note){el('state').textContent=state;el('note').textContent=note;}
+function show(s){
+  el('state').textContent=names[s.mode];
+  el('note').textContent='\u00a0';
+  for(const id of ['track','ff','fb']) el(id).classList.toggle('on',s.mode===id);
+  const t=el('data');t.replaceChildren();
+  for(const r of s.rows){
+    const tr=t.insertRow();
+    if(r.length===1){const h=document.createElement('th');h.colSpan=2;h.textContent=r[0];tr.append(h);}
+    else for(const v of r) tr.insertCell().textContent=v;
+  }
+}
+const ID=n=>`6e40000${n}-b5a3-f393-e0a9-e50e24dcca9e`;
+let rx=null,buffer='';
+function lost(){rx=null;say('Not connected','Tap Connect');}
+async function connect(){
+  try{
+    const device=await navigator.bluetooth.requestDevice({filters:[{services:[ID(1)]}]});
+    device.addEventListener('gattserverdisconnected',lost);
+    const service=await (await device.gatt.connect()).getPrimaryService(ID(1));
+    const tx=await service.getCharacteristic(ID(3));
+    tx.addEventListener('characteristicvaluechanged',receive);
+    buffer='';
+    await tx.startNotifications();
+    rx=await service.getCharacteristic(ID(2));
+    say('Connected','Waiting for data');
+  }catch(e){say('Not connected',e.message);}
+}
+function receive(event){
+  buffer+=new TextDecoder().decode(event.target.value);
+  const parts=buffer.split('\n');
+  buffer=parts.pop();
+  for(const part of parts){
+    try{const s=JSON.parse(part);show(s);if(s.error) el('note').textContent=s.error;}catch(e){}
+  }
+}
+async function send(command){
+  if(!rx) return lost();
+  try{await rx.writeValueWithResponse(new TextEncoder().encode(command));}
+  catch(e){el('note').textContent='Command not sent, try again';}
+}
+function move(sign){send('move:'+sign*Math.abs(Number(el('deg').value)));}
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script></body></html>
